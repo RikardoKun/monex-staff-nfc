@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monex STEAM - Staff NFC</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f4f6f8;
+      margin: 0;
+      padding: 24px;
+      color: #111827;
+    }
+    .card {
+      max-width: 820px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.10);
+    }
+    h1 { margin: 0 0 8px; }
+    .sub { color: #666; margin-bottom: 20px; }
+    .box {
+      background: #f8fafc;
+      border-radius: 12px;
+      padding: 16px;
+      margin-top: 14px;
+    }
+    .row { margin: 8px 0; }
+    .label { font-weight: bold; }
+    .muted { color: #666; }
+    .error { color: #b00020; font-weight: bold; }
+    .saldo { font-size: 30px; font-weight: bold; margin-top: 8px; }
+    .input-wrap {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    input[type="text"], input[type="password"], select {
+      width: 100%;
+      padding: 12px;
+      border: 1px solid #ccc;
+      border-radius: 10px;
+      font-size: 14px;
+      box-sizing: border-box;
+      margin-top: 8px;
+    }
+    .input-wrap input[type="text"] {
+      flex: 1;
+      min-width: 280px;
+      margin-top: 0;
+    }
+    button {
+      padding: 12px 18px;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: bold;
+      background: #111827;
+      color: white;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    code.inline {
+      background: #eef2f7;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card" id="loginCard">
+    <h1>Acceso Staff</h1>
+    <div class="sub">Versión externa para lectura NFC en Chrome Android.</div>
+
+    <div class="box">
+      <div class="row"><span class="label">URL del Apps Script</span></div>
+
+      <div class="row" style="margin-top:16px;"><span class="label">Usuario</span></div>
+      <input type="text" id="loginUsuario" placeholder="Usuario">
+
+      <div class="row" style="margin-top:16px;"><span class="label">PIN</span></div>
+      <input type="password" id="loginPin" placeholder="PIN">
+
+      <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
+        <button onclick="iniciarSesion()">Entrar</button>
+      </div>
+
+      <div id="loginMsg" class="row" style="margin-top:14px;"></div>
+    </div>
+  </div>
+
+  <div class="card" id="staffCard" style="display:none;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+      <div>
+        <h1 style="margin-bottom:6px;">Panel Staff NFC</h1>
+        <div class="sub">Lectura de pulsera NFC, consulta del niño y registro de movimientos.</div>
+      </div>
+      <div>
+        <button onclick="cerrarSesion()">Cerrar sesión</button>
+      </div>
+    </div>
+
+    <div class="box" id="staffUsuarioBox"></div>
+
+    <div class="input-wrap">
+      <input type="text" id="inputBusqueda" placeholder="Pega aquí el link del perfil público, escribe el ID del niño o usa Leer NFC">
+      <button onclick="buscarNino()">Cargar niño</button>
+      <button type="button" onclick="leerNFC()">Leer NFC</button>
+    </div>
+
+    <div id="nfcMsg" class="row muted" style="margin-bottom:16px;"></div>
+
+    <div class="box">
+      <div class="row"><span class="label">Registrado por:</span></div>
+      <input type="text" id="registradoPor" placeholder="Ej. Rikardo o Staff Tech">
+
+      <div class="row" style="margin-top:16px;"><span class="label">Selecciona un movimiento:</span></div>
+      <select id="selectItem">
+        <option value="">Cargando catálogo...</option>
+      </select>
+
+      <div class="row" style="margin-top:16px;"><span class="label">Notas:</span></div>
+      <input type="text" id="notasMovimiento" placeholder="Opcional">
+
+      <div style="margin-top:16px;">
+        <button onclick="registrarMovimiento()">Registrar movimiento</button>
+      </div>
+    </div>
+
+    <div id="resultado">
+      <div class="muted">Aún no has cargado a ningún participante.</div>
+    </div>
+  </div>
+
+  <script>
+    let currentNinoId = '';
+    let staffSession = null;
+
+    function apiBase() {
+      return 'https://script.google.com/macros/s/AKfycbyrAAksw9VqM3qdK3qHeZ190Iu1cA7m_k_eoZKXRn1bR8C7y1B9NrBqehQEMXUdq9rJ/exec';
+    }
+
+    function buildUrl(params) {
+      const base = apiBase();
+      if (!base) throw new Error('Primero guarda la URL del Apps Script.');
+      const url = new URL(base);
+      Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+      return url.toString();
+    }
+
+    function jsonpRequest(params) {
+      return new Promise((resolve, reject) => {
+        const cbName = 'jsonp_cb_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+        let script;
+
+        window[cbName] = (data) => {
+          cleanup();
+          resolve(data);
+        };
+
+        function cleanup() {
+          if (script && script.parentNode) script.parentNode.removeChild(script);
+          try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+        }
+
+        try {
+          const src = buildUrl({ ...params, callback: cbName });
+          script = document.createElement('script');
+          script.src = src;
+          script.async = true;
+          script.onerror = () => {
+            cleanup();
+            reject(new Error('No fue posible conectar con el Apps Script.'));
+          };
+          document.body.appendChild(script);
+
+          setTimeout(() => {
+            if (window[cbName]) {
+              cleanup();
+              reject(new Error('La respuesta del servidor tardó demasiado.'));
+            }
+          }, 15000);
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
+      });
+    }
+
+    function setNfcMsg(texto, esError = false) {
+      const el = document.getElementById('nfcMsg');
+      if (!el) return;
+      el.textContent = texto || '';
+      el.className = 'row ' + (esError ? 'error' : 'muted');
+      el.style.marginBottom = '16px';
+    }
+
+    function extraerTextoDeNdefRecord(record) {
+      try {
+        if (!record) return '';
+        const decoder = new TextDecoder(record.encoding || 'utf-8');
+        return decoder.decode(record.data);
+      } catch (_) {
+        return '';
+      }
+    }
+
+    function renderResultado(data) {
+      const cont = document.getElementById('resultado');
+
+      if (!data || !data.ok || !data.nino) {
+        currentNinoId = '';
+        cont.innerHTML = `
+          <div class="box">
+            <div class="error">Error</div>
+            <div>${data && data.mensaje ? data.mensaje : 'No fue posible cargar al participante.'}</div>
+          </div>
+        `;
+        return;
+      }
+
+      currentNinoId = data.nino.ID_Nino || '';
+
+      const reporteHtml = data.reporte ? `
+        <div class="box">
+          <div class="label">Mini reporte financiero</div>
+          <div class="row"><span class="label">Total ganado:</span> $ ${Number(data.reporte.totalGanado || 0).toFixed(2)}</div>
+          <div class="row"><span class="label">Total gastado:</span> $ ${Number(data.reporte.totalGastado || 0).toFixed(2)}</div>
+          <div class="row"><span class="label">Movimientos:</span> ${Number(data.reporte.numeroMovimientos || 0)}</div>
+          <div class="row"><span class="label">Categoría principal de gasto:</span> ${data.reporte.categoriaTopGasto || 'Sin gastos aún'}</div>
+          <div class="row"><span class="label">Interpretación:</span> ${data.reporte.interpretacion || ''}</div>
+        </div>
+      ` : '';
+
+      cont.innerHTML = `
+        <div class="box">
+          <div class="row"><span class="label">Nombre:</span> ${data.nino.Nombre || ''}</div>
+          <div class="row"><span class="label">ID:</span> ${data.nino.ID_Nino || ''}</div>
+          <div class="row"><span class="label">Edad:</span> ${data.nino.Edad || ''}</div>
+          <div class="row"><span class="label">Grupo:</span> ${data.nino.Grupo || ''}</div>
+          <div class="row"><span class="label">Estado:</span> ${data.nino.Activo || ''}</div>
+          <div class="row"><span class="label">Última actualización:</span> ${data.nino.Ultima_Actualizacion || 'Sin movimientos aún'}</div>
+        </div>
+
+        <div class="box">
+          <div class="label">Saldo actual</div>
+          <div class="saldo">$ ${Number(data.nino.Saldo_Actual || 0).toFixed(2)}</div>
+        </div>
+
+        ${reporteHtml}
+      `;
+    }
+
+    function mostrarVistaSegunSesion() {
+      const loginCard = document.getElementById('loginCard');
+      const staffCard = document.getElementById('staffCard');
+      const staffUsuarioBox = document.getElementById('staffUsuarioBox');
+
+      const raw = localStorage.getItem('monex_staff_session');
+      staffSession = raw ? JSON.parse(raw) : null;
+
+      if (staffSession && staffSession.usuario) {
+        loginCard.style.display = 'none';
+        staffCard.style.display = 'block';
+
+        staffUsuarioBox.innerHTML = `
+          <div class="row"><span class="label">Sesión iniciada como:</span> ${staffSession.usuario.Nombre || ''}</div>
+          <div class="row"><span class="label">Usuario:</span> ${staffSession.usuario.Usuario || ''}</div>
+          <div class="row"><span class="label">Rol:</span> ${staffSession.usuario.Rol || ''}</div>
+        `;
+
+        const reg = document.getElementById('registradoPor');
+        if (reg && !reg.value) {
+          reg.value = staffSession.usuario.Nombre || staffSession.usuario.Usuario || '';
+        }
+
+        cargarCatalogo();
+      } else {
+        loginCard.style.display = 'block';
+        staffCard.style.display = 'none';
+      }
+    }
+
+    async function iniciarSesion() {
+      const usuario = document.getElementById('loginUsuario').value.trim();
+      const pin = document.getElementById('loginPin').value.trim();
+      const msg = document.getElementById('loginMsg');
+      msg.innerHTML = '';
+
+      try {
+        if (!apiBase()) throw new Error('No está configurada la URL del Apps Script.');
+        const resp = await jsonpRequest({ action: 'login', usuario, pin });
+        if (!resp || !resp.ok) {
+          msg.innerHTML = `<span class="error">${resp && resp.mensaje ? resp.mensaje : 'No fue posible iniciar sesión.'}</span>`;
+          return;
+        }
+        localStorage.setItem('monex_staff_session', JSON.stringify(resp));
+        mostrarVistaSegunSesion();
+      } catch (err) {
+        msg.innerHTML = `<span class="error">${err && err.message ? err.message : 'Error inesperado al iniciar sesión.'}</span>`;
+      }
+    }
+
+    function cerrarSesion() {
+      localStorage.removeItem('monex_staff_session');
+      staffSession = null;
+      currentNinoId = '';
+      document.getElementById('resultado').innerHTML = '<div class="muted">Aún no has cargado a ningún participante.</div>';
+      mostrarVistaSegunSesion();
+    }
+
+    async function cargarCatalogo() {
+      try {
+        const resp = await jsonpRequest({ action: 'getCatalogo' });
+        const select = document.getElementById('selectItem');
+        select.innerHTML = '<option value="">Selecciona una opción</option>';
+        (resp.items || []).forEach(item => {
+          const option = document.createElement('option');
+          option.value = item.ID_Item;
+          option.textContent = `${item.Tipo} | ${item.Nombre_Item} | $${Number(item.Monto || 0).toFixed(2)}`;
+          select.appendChild(option);
+        });
+      } catch (_) {
+        document.getElementById('selectItem').innerHTML = '<option value="">Error al cargar catálogo</option>';
+      }
+    }
+
+    async function buscarNino() {
+      try {
+        const valor = document.getElementById('inputBusqueda').value.trim();
+        if (!valor) {
+          renderResultado({ ok: false, mensaje: 'Ingresa un link o un ID.' });
+          return;
+        }
+        const resp = await jsonpRequest({ action: 'getNino', input: valor });
+        renderResultado(resp);
+      } catch (err) {
+        renderResultado({ ok: false, mensaje: err && err.message ? err.message : 'No fue posible cargar al participante.' });
+      }
+    }
+
+    async function registrarMovimiento() {
+      if (!currentNinoId) {
+        renderResultado({ ok: false, mensaje: 'Primero carga a un participante.' });
+        return;
+      }
+
+      const idItem = document.getElementById('selectItem').value;
+      const registradoPor = document.getElementById('registradoPor').value.trim() || (
+        staffSession && staffSession.usuario
+          ? (staffSession.usuario.Nombre || staffSession.usuario.Usuario || 'Staff')
+          : 'Staff'
+      );
+      const notas = document.getElementById('notasMovimiento').value.trim();
+
+      if (!idItem) {
+        renderResultado({ ok: false, mensaje: 'Selecciona un movimiento del catálogo.' });
+        return;
+      }
+
+      try {
+        const resp = await jsonpRequest({
+          action: 'registrarMovimiento',
+          idNino: currentNinoId,
+          idItem,
+          registradoPor,
+          notas
+        });
+
+        if (!resp || !resp.ok) {
+          renderResultado({ ok: false, mensaje: (resp && resp.mensaje) ? resp.mensaje : 'No se recibió una respuesta válida del servidor.' });
+          return;
+        }
+
+        renderResultado({ ok: true, nino: resp.nino, reporte: resp.reporte || null });
+        document.getElementById('notasMovimiento').value = '';
+
+        const mov = resp.movimiento || {};
+        alert(
+          `${resp.mensaje || 'Movimiento registrado'}\n\n` +
+          `Concepto: ${mov.concepto || ''}\n` +
+          `Tipo: ${mov.tipo || ''}\n` +
+          `Monto: $${Number(mov.monto || 0).toFixed(2)}\n` +
+          `Saldo nuevo: $${Number(mov.saldoNuevo || 0).toFixed(2)}`
+        );
+      } catch (err) {
+        renderResultado({ ok: false, mensaje: err && err.message ? err.message : 'No fue posible registrar el movimiento.' });
+      }
+    }
+
+    async function leerNFC() {
+      if (!('NDEFReader' in window)) {
+        setNfcMsg('Este dispositivo o navegador no soporta lectura NFC en web.', true);
+        return;
+      }
+
+      try {
+        setNfcMsg('Acerca la pulsera NFC al dispositivo...');
+        const ndef = new NDEFReader();
+        await ndef.scan();
+        setNfcMsg('Escaneando... acerca la pulsera.');
+
+        ndef.onreadingerror = () => {
+          setNfcMsg('No se pudo leer la etiqueta NFC. Intenta de nuevo.', true);
+        };
+
+        ndef.onreading = ({ message }) => {
+          try {
+            let contenido = '';
+            for (const record of message.records) {
+              const texto = extraerTextoDeNdefRecord(record);
+              if (texto) {
+                contenido = texto.trim();
+                break;
+              }
+            }
+
+            if (!contenido) {
+              setNfcMsg('La etiqueta NFC no contiene un texto o enlace legible.', true);
+              return;
+            }
+
+            document.getElementById('inputBusqueda').value = contenido;
+            setNfcMsg('Pulsera leída correctamente. Cargando participante...');
+            buscarNino();
+          } catch (_) {
+            setNfcMsg('Ocurrió un error al procesar la lectura NFC.', true);
+          }
+        };
+      } catch (error) {
+        setNfcMsg(
+          error && error.message
+            ? 'No fue posible iniciar la lectura NFC: ' + error.message
+            : 'No fue posible iniciar la lectura NFC.',
+          true
+        );
+      }
+    }
+
+    window.addEventListener('load', mostrarVistaSegunSesion);
+  </script>
+</body>
+</html>
