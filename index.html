@@ -72,6 +72,44 @@
       padding: 2px 6px;
       border-radius: 6px;
     }
+    .msg-ok {
+      color: #0a7a2f;
+      font-weight: bold;
+    }
+
+    .msg-error {
+      color: #b00020;
+      font-weight: bold;
+    }
+
+    .box-ok {
+      border-left: 4px solid #0a7a2f;
+    }
+
+    .box-error {
+      border-left: 4px solid #b00020;
+    }
+
+    .mov-ingreso {
+      color: #0a7a2f;
+      font-weight: bold;
+    }
+
+    .mov-gasto {
+      color: #b00020;
+      font-weight: bold;
+    }
+
+    .mov-rendimiento {
+      color: #0b5bd3;
+      font-weight: bold;
+    }
+
+    input[readonly] {
+      background-color: #eef2f7;
+      color: #555;
+      cursor: not-allowed;
+    }
   </style>
 </head>
 <body>
@@ -111,13 +149,14 @@
       <input type="text" id="inputBusqueda" placeholder="Pega aquí el link del perfil público, escribe el ID del niño o usa Leer NFC">
       <button onclick="buscarNino()">Cargar niño</button>
       <button type="button" onclick="leerNFC()">Leer NFC</button>
+      <button type="button" onclick="limpiarBusqueda()">Limpiar</button>
     </div>
 
     <div id="nfcMsg" class="row muted" style="margin-bottom:16px;"></div>
 
     <div class="box">
       <div class="row"><span class="label">Registrado por:</span></div>
-      <input type="text" id="registradoPor" placeholder="Ej. Rikardo o Staff Tech">
+      <input type="text" id="registradoPor" readonly>
 
       <div class="row" style="margin-top:16px;"><span class="label">Selecciona un movimiento:</span></div>
       <select id="selectItem">
@@ -128,12 +167,12 @@
       <input type="text" id="notasMovimiento" placeholder="Opcional">
 
       <div style="margin-top:16px;">
-        <button id="btnRegistrarMovimiento" onclick="registrarMovimiento()">Registrar movimiento</button>
+        <button id="btnRegistrarMovimiento" onclick="registrarMovimiento()" disabled>Registrar movimiento</button>
       </div>
     </div>
 
     <div id="resultado">
-      <div class="muted">Aún no has cargado a ningún participante.</div>
+      <div class="muted">Escanea una pulsera o escribe el ID para comenzar.</div>
     </div>
   </div>
 
@@ -219,21 +258,39 @@
       btn.textContent = cargando ? 'Procesando...' : 'Registrar movimiento';
     }
 
+    function mostrarMensajeVisual(msg, tipo = 'ok') {
+      const cont = document.getElementById('resultado');
+      if (!cont) return;
+
+      const claseCaja = tipo === 'error' ? 'box-error' : 'box-ok';
+      const claseTexto = tipo === 'error' ? 'msg-error' : 'msg-ok';
+
+      const html = `
+        <div class="box ${claseCaja}">
+          <div class="${claseTexto}">${msg}</div>
+        </div>
+      `;
+
+      cont.insertAdjacentHTML('afterbegin', html);
+    }
+
     function renderResultado(data) {
       const cont = document.getElementById('resultado');
 
       if (!data || !data.ok || !data.nino) {
         currentNinoId = '';
         cont.innerHTML = `
-          <div class="box">
+          <div class="box box-error">
             <div class="error">Error</div>
             <div>${data && data.mensaje ? data.mensaje : 'No fue posible cargar al participante.'}</div>
           </div>
         `;
+        document.getElementById('btnRegistrarMovimiento').disabled = true;
         return;
       }
 
       currentNinoId = data.nino.ID_Nino || '';
+      document.getElementById('btnRegistrarMovimiento').disabled = false;
 
       const equipoHtml = data.equipo ? `
         <div class="box">
@@ -256,6 +313,24 @@
         </div>
       ` : '';
 
+      const tipoMovimiento = String(data.movimiento?.tipo || '').toLowerCase();
+      let claseMovimiento = '';
+      if (tipoMovimiento === 'ingreso') claseMovimiento = 'mov-ingreso';
+      else if (tipoMovimiento === 'gasto') claseMovimiento = 'mov-gasto';
+      else if (tipoMovimiento === 'rendimiento') claseMovimiento = 'mov-rendimiento';
+
+      const ultimoMovimientoHtml = data.movimiento ? `
+        <div class="box">
+          <div class="label">Último movimiento</div>
+          <div class="row ${claseMovimiento}">${data.movimiento.tipo || ''}</div>
+          <div class="row"><span class="label">Concepto:</span> ${data.movimiento.concepto || ''}</div>
+          <div class="row"><span class="label">Monto:</span> $ ${Number(data.movimiento.monto || 0).toFixed(2)}</div>
+          <div class="row"><span class="label">Saldo nuevo:</span> $ ${Number(data.movimiento.saldoNuevo || 0).toFixed(2)}</div>
+        </div>
+      ` : '';
+
+      const tituloSaldo = data.equipo ? 'Saldo compartido' : 'Saldo actual';
+
       cont.innerHTML = `
         <div class="box">
           <div class="row"><span class="label">Nombre:</span> ${data.nino.Nombre || ''}</div>
@@ -269,12 +344,18 @@
         ${equipoHtml}
 
         <div class="box">
-          <div class="label">${data.equipo ? 'Saldo compartido' : 'Saldo actual'}</div>
+          <div class="label">${tituloSaldo}</div>
           <div class="saldo">$ ${Number(data.nino.Saldo_Actual || 0).toFixed(2)}</div>
         </div>
 
+        ${ultimoMovimientoHtml}
+
         ${reporteHtml}
       `;
+
+      setTimeout(() => {
+        document.getElementById('selectItem').focus();
+      }, 100);
     }
 
     function mostrarVistaSegunSesion() {
@@ -331,8 +412,20 @@
       localStorage.removeItem('monex_staff_session');
       staffSession = null;
       currentNinoId = '';
-      document.getElementById('resultado').innerHTML = '<div class="muted">Aún no has cargado a ningún participante.</div>';
+      document.getElementById('resultado').innerHTML = '<div class="muted">Escanea una pulsera o escribe el ID para comenzar.</div>';
+      document.getElementById('btnRegistrarMovimiento').disabled = true;
       mostrarVistaSegunSesion();
+    }
+
+    function limpiarBusqueda() {
+      document.getElementById('inputBusqueda').value = '';
+      document.getElementById('notasMovimiento').value = '';
+      document.getElementById('selectItem').value = '';
+      document.getElementById('selectItem').style.borderColor = '#ccc';
+      document.getElementById('resultado').innerHTML = '<div class="muted">Escanea una pulsera o escribe el ID para comenzar.</div>';
+      currentNinoId = '';
+      document.getElementById('btnRegistrarMovimiento').disabled = true;
+      setNfcMsg('');
     }
 
     async function cargarCatalogo() {
@@ -343,13 +436,36 @@
         (resp.items || []).forEach(item => {
           const option = document.createElement('option');
           option.value = item.ID_Item;
-          option.textContent = `${item.Tipo} | ${item.Nombre_Item} | $${Number(item.Monto || 0).toFixed(2)}`;
+          let simbolo = '';
+          let tipoTexto = item.Tipo || '';
+
+          if (tipoTexto.toLowerCase() === 'ingreso') {
+            simbolo = '🟢 +';
+          } else if (tipoTexto.toLowerCase() === 'gasto') {
+            simbolo = '🔴 -';
+          } else if (tipoTexto.toLowerCase() === 'rendimiento') {
+            simbolo = '🔵 ~';
+          }
+
+          option.textContent = `${simbolo} ${item.Nombre_Item} | $${Number(item.Monto || 0).toFixed(2)}`;
           select.appendChild(option);
         });
       } catch (_) {
         document.getElementById('selectItem').innerHTML = '<option value="">Error al cargar catálogo</option>';
       }
     }
+
+    document.getElementById('selectItem').addEventListener('change', function () {
+      const selectedText = this.options[this.selectedIndex].text;
+
+      if (selectedText.includes('🟢')) {
+        this.style.borderColor = '#0a7a2f';
+      } else if (selectedText.includes('🔴')) {
+        this.style.borderColor = '#b00020';
+      } else {
+        this.style.borderColor = '#ccc';
+      }
+    });
 
     async function buscarNino() {
       try {
@@ -381,11 +497,19 @@
       );
       const notas = document.getElementById('notasMovimiento').value.trim();
 
+      const select = document.getElementById('selectItem');
+      const selectedText = select.options[select.selectedIndex]?.text || '';
+
       if (!idItem) {
         renderResultado({ ok: false, mensaje: 'Selecciona un movimiento del catálogo.' });
         return;
       }
 
+      if (selectedText.includes('🔴')) {
+        const confirmar = confirm('¿Confirmas este gasto?');
+        if (!confirmar) return;
+      }
+      
       registrandoMovimiento = true;
       setEstadoBotonRegistrar(true);
 
@@ -410,23 +534,30 @@
           ok: true,
           nino: resp.nino,
           equipo: resp.equipo || null,
-          reporte: resp.reporte || null
+          reporte: resp.reporte || null,
+          movimiento: resp.movimiento || null
         });
 
         document.getElementById('notasMovimiento').value = '';
+        document.getElementById('selectItem').value = '';
+        document.getElementById('selectItem').style.borderColor = '#ccc';
 
         const mov = resp.movimiento || {};
-        alert(
-          `${resp.mensaje || 'Movimiento registrado'}\n\n` +
-          `Concepto: ${mov.concepto || ''}\n` +
-          `Tipo: ${mov.tipo || ''}\n` +
-          `Monto: $${Number(mov.monto || 0).toFixed(2)}\n` +
-          `Saldo nuevo: $${Number(mov.saldoNuevo || 0).toFixed(2)}`
-        );
+        const resumenMovimiento = `
+          ${resp.mensaje || 'Movimiento registrado correctamente.'}
+          ${mov.tipo ? ' Tipo: ' + mov.tipo + '.' : ''}
+          ${mov.concepto ? ' Concepto: ' + mov.concepto + '.' : ''}
+          ${mov.monto != null ? ' Monto: $' + Number(mov.monto || 0).toFixed(2) + '.' : ''}
+          ${mov.saldoNuevo != null ? ' Saldo nuevo: $' + Number(mov.saldoNuevo || 0).toFixed(2) + '.' : ''}
+        `;
+
+        mostrarMensajeVisual(resumenMovimiento, 'ok');
       } catch (err) {
+        const msgError = err && err.message ? err.message : 'No fue posible registrar el movimiento.';
+
         renderResultado({
           ok: false,
-          mensaje: err && err.message ? err.message : 'No fue posible registrar el movimiento.'
+          mensaje: msgError
         });
       } finally {
         registrandoMovimiento = false;
