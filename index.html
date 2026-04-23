@@ -80,8 +80,6 @@
     <div class="sub">Versión externa para lectura NFC en Chrome Android.</div>
 
     <div class="box">
-      <div class="row"><span class="label">URL del Apps Script</span></div>
-
       <div class="row" style="margin-top:16px;"><span class="label">Usuario</span></div>
       <input type="text" id="loginUsuario" placeholder="Usuario">
 
@@ -130,7 +128,7 @@
       <input type="text" id="notasMovimiento" placeholder="Opcional">
 
       <div style="margin-top:16px;">
-        <button onclick="registrarMovimiento()">Registrar movimiento</button>
+        <button id="btnRegistrarMovimiento" onclick="registrarMovimiento()">Registrar movimiento</button>
       </div>
     </div>
 
@@ -142,6 +140,7 @@
   <script>
     let currentNinoId = '';
     let staffSession = null;
+    let registrandoMovimiento = false;
 
     function apiBase() {
       return 'https://script.google.com/macros/s/AKfycbyrAAksw9VqM3qdK3qHeZ190Iu1cA7m_k_eoZKXRn1bR8C7y1B9NrBqehQEMXUdq9rJ/exec';
@@ -212,6 +211,14 @@
       }
     }
 
+    function setEstadoBotonRegistrar(cargando) {
+      const btn = document.getElementById('btnRegistrarMovimiento');
+      if (!btn) return;
+
+      btn.disabled = !!cargando;
+      btn.textContent = cargando ? 'Procesando...' : 'Registrar movimiento';
+    }
+
     function renderResultado(data) {
       const cont = document.getElementById('resultado');
 
@@ -227,6 +234,16 @@
       }
 
       currentNinoId = data.nino.ID_Nino || '';
+
+      const equipoHtml = data.equipo ? `
+        <div class="box">
+          <div class="label">Información del equipo</div>
+          <div class="row"><span class="label">Equipo:</span> ${data.equipo.Nombre_Equipo || 'Sin nombre'}</div>
+          <div class="row"><span class="label">ID equipo:</span> ${data.equipo.ID_Equipo || ''}</div>
+          <div class="row"><span class="label">Estado del equipo:</span> ${data.equipo.Activo || ''}</div>
+          <div class="row"><span class="label">Saldo compartido:</span> $ ${Number(data.equipo.Saldo_Actual || 0).toFixed(2)}</div>
+        </div>
+      ` : '';
 
       const reporteHtml = data.reporte ? `
         <div class="box">
@@ -249,8 +266,10 @@
           <div class="row"><span class="label">Última actualización:</span> ${data.nino.Ultima_Actualizacion || 'Sin movimientos aún'}</div>
         </div>
 
+        ${equipoHtml}
+
         <div class="box">
-          <div class="label">Saldo actual</div>
+          <div class="label">${data.equipo ? 'Saldo compartido' : 'Saldo actual'}</div>
           <div class="saldo">$ ${Number(data.nino.Saldo_Actual || 0).toFixed(2)}</div>
         </div>
 
@@ -347,6 +366,8 @@
     }
 
     async function registrarMovimiento() {
+      if (registrandoMovimiento) return;
+
       if (!currentNinoId) {
         renderResultado({ ok: false, mensaje: 'Primero carga a un participante.' });
         return;
@@ -365,6 +386,9 @@
         return;
       }
 
+      registrandoMovimiento = true;
+      setEstadoBotonRegistrar(true);
+
       try {
         const resp = await jsonpRequest({
           action: 'registrarMovimiento',
@@ -375,11 +399,20 @@
         });
 
         if (!resp || !resp.ok) {
-          renderResultado({ ok: false, mensaje: (resp && resp.mensaje) ? resp.mensaje : 'No se recibió una respuesta válida del servidor.' });
+          renderResultado({
+            ok: false,
+            mensaje: (resp && resp.mensaje) ? resp.mensaje : 'No se recibió una respuesta válida del servidor.'
+          });
           return;
         }
 
-        renderResultado({ ok: true, nino: resp.nino, reporte: resp.reporte || null });
+        renderResultado({
+          ok: true,
+          nino: resp.nino,
+          equipo: resp.equipo || null,
+          reporte: resp.reporte || null
+        });
+
         document.getElementById('notasMovimiento').value = '';
 
         const mov = resp.movimiento || {};
@@ -391,7 +424,13 @@
           `Saldo nuevo: $${Number(mov.saldoNuevo || 0).toFixed(2)}`
         );
       } catch (err) {
-        renderResultado({ ok: false, mensaje: err && err.message ? err.message : 'No fue posible registrar el movimiento.' });
+        renderResultado({
+          ok: false,
+          mensaje: err && err.message ? err.message : 'No fue posible registrar el movimiento.'
+        });
+      } finally {
+        registrandoMovimiento = false;
+        setEstadoBotonRegistrar(false);
       }
     }
 
